@@ -1,0 +1,101 @@
+"""Pydantic request/response models with validation rules."""
+
+from datetime import datetime
+from typing import Literal
+
+from pydantic import BaseModel, ConfigDict, Field, model_validator
+
+DataType = Literal["uint16", "int16", "uint32", "int32", "float32"]
+
+
+class DeviceCreate(BaseModel):
+    name: str = Field(min_length=1, max_length=64, pattern=r"^[a-zA-Z0-9_.-]+$")
+    host: str = Field(min_length=1, max_length=255)
+    port: int = Field(default=502, ge=1, le=65535)
+    unit_id: int = Field(default=1, ge=0, le=247)
+    enabled: bool = True
+
+
+class DeviceUpdate(BaseModel):
+    host: str | None = Field(default=None, min_length=1, max_length=255)
+    port: int | None = Field(default=None, ge=1, le=65535)
+    unit_id: int | None = Field(default=None, ge=0, le=247)
+    enabled: bool | None = None
+
+
+class DeviceOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    id: int
+    name: str
+    host: str
+    port: int
+    unit_id: int
+    enabled: bool
+    online: bool
+    last_seen: datetime | None
+
+
+class TagCreate(BaseModel):
+    name: str = Field(min_length=1, max_length=64, pattern=r"^[a-zA-Z0-9_.-]+$")
+    register_type: Literal["holding", "input"] = "holding"
+    address: int = Field(ge=0, le=65535)
+    data_type: DataType = "uint16"
+    word_order: Literal["big", "little"] = "big"
+    scale: float = 1.0
+    offset: float = 0.0
+    unit: str = Field(default="", max_length=16)
+    deadband: float = Field(default=0.0, ge=0)
+    alarm_low: float | None = None
+    alarm_high: float | None = None
+    alarm_hysteresis: float = Field(default=0.0, ge=0)
+
+    @model_validator(mode="after")
+    def check_limits(self) -> "TagCreate":
+        if (
+            self.alarm_low is not None
+            and self.alarm_high is not None
+            and self.alarm_low >= self.alarm_high
+        ):
+            raise ValueError("alarm_low must be lower than alarm_high")
+        return self
+
+
+class TagOut(TagCreate):
+    model_config = ConfigDict(from_attributes=True)
+    id: int
+    device_id: int
+
+
+class MeasurementOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    ts: datetime
+    value: float
+    quality: str
+
+
+class AggregateOut(BaseModel):
+    tag_id: int
+    count: int
+    min: float | None
+    max: float | None
+    avg: float | None
+    first_ts: datetime | None
+    last_ts: datetime | None
+
+
+class AlarmOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    id: int
+    tag_id: int
+    kind: str
+    value: float
+    limit: float
+    active: bool
+    acknowledged: bool
+    raised_at: datetime
+    cleared_at: datetime | None
+
+
+class ManualSample(BaseModel):
+    value: float
+    ts: datetime | None = None

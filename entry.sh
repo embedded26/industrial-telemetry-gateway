@@ -1,0 +1,113 @@
+#!/usr/bin/env bash
+# Single entry point for industrial-telemetry-gateway.
+# Usage: ./entry.sh <command>   (run ./entry.sh help for the list)
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+cd "$ROOT"
+COMPOSE="docker compose"
+VENV="$ROOT/.venv"
+
+log()  { printf '\033[1;34m[entry]\033[0m %s\n' "$*"; }
+die()  { printf '\033[1;31m[error]\033[0m %s\n' "$*" >&2; exit 1; }
+
+ensure_env() {
+  if [[ ! -f .env ]]; then
+    cp .env.example .env
+    local key; key="$(python3 -c 'import secrets;print(secrets.token_hex(32))')"
+    local pw;  pw="$(python3 -c 'import secrets;print(secrets.token_urlsafe(18))')"
+    sed -i.bak "s/^API_KEY=.*/API_KEY=$key/; s/change-me/$pw/g" .env && rm -f .env.bak
+    log "Created .env with generated secrets"
+  fi
+}
+
+ensure_venv() {
+  if [[ ! -d "$VENV" ]]; then
+    log "Creating virtualenv"
+    python3 -m venv "$VENV"
+    "$VENV/bin/pip" install -q --upgrade pip
+    "$VENV/bin/pip" install -q -r requirements-dev.txt
+  fi
+  # shellcheck disable=SC1091
+  source "$VENV/bin/activate"
+}
+
+cmd_help() {
+  cat <<'EOF'
+Usage: ./entry.sh <command>
+
+Setup
+  setup        Create .env (with generated secrets) and a local virtualenv
+  build        Build Docker images
+
+Run (Docker)
+  up           Start the full stack in the background
+  down         Stop the stack
+  restart      Restart the stack
+  logs         Follow logs (optionally: ./entry.sh logs <service>)
+  ps           Show container status
+  migrate      Apply database migrations inside the api container
+  health       Query the API health endpoints
+  simulate     Run the Modbus PLC simulator locally (port 5020)
+  worker       Run the polling worker locally against the simulator
+  seed         Register the simulator device and its tag map via the API
+  mqtt-sub     Subscribe to published telemetry (needs mosquitto-clients)
+
+Develop (local)
+  dev          Run the API locally with auto-reload (SQLite)
+  test         Run the test suite with coverage
+  lint         Run ruff lint and format checks
+  format       Auto-format the code
+
+Maintenance
+  clean        Stop the stack and remove volumes, caches and the virtualenv
+EOF
+}
+
+cmd_setup()   { ensure_env; ensure_venv; log "Setup complete"; }
+cmd_build()   { ensure_env; $COMPOSE build; }
+cmd_up()      { ensure_env; $COMPOSE up -d --build; log "API: http://localhost:${API_PORT:-8000}/docs"; }
+cmd_down()    { $COMPOSE down; }
+cmd_restart() { $COMPOSE restart; }
+cmd_logs()    { $COMPOSE logs -f "$@"; }
+cmd_ps()      { $COMPOSE ps; }
+cmd_migrate() { $COMPOSE exec api alembic upgrade head; }
+cmd_health()  {
+  local port; port="$(grep -E '^API_PORT=' .env 2>/dev/null | cut -d= -f2)"; port="${port:-8000}"
+  curl -fsS "http://localhost:$port/health/live" && echo
+  curl -fsS "http://localhost:$port/health/ready" && echo
+}
+cmd_dev() {
+  ensure_env; ensure_venv
+  export DATABASE_URL="sqlite:///./dev.db" PYTHONPATH="$ROOT/src"
+  alembic upgrade head
+  uvicorn telemetry_gateway.main:app --reload --port 8000
+}
+cmd_test() {
+  ensure_venv
+  mkdir -p reports
+  PYTHONPATH="$ROOT/src" pytest --cov=src/telemetry_gateway --cov-report=term-missing \
+    --cov-report=xml:reports/coverage.xml --junitxml=reports/junit.xml "$@"
+}
+cmd_lint()   { ensure_venv; ruff check src tests; ruff format --check src tests; }
+cmd_format() { ensure_venv; ruff check --fix src tests; ruff format src tests; }
+cmd_clean()  {
+  $COMPOSE down -v --remove-orphans 2>/dev/null || true
+  rm -rf .venv .pytest_cache .ruff_cache reports dev.db
+  find . -name __pycache__ -type d -prune -exec rm -rf {} +
+  log "Clean complete"
+}
+cmd_simulate() { ensure_venv; PYTHONPATH="$ROOT/src" python -m telemetry_gateway.simulator; }
+cmd_worker()   { ensure_env; ensure_venv; export DATABASE_URL="${DATABASE_URL_LOCAL:-sqlite:///./dev.db}" PYTHONPATH="$ROOT/src" MQTT_ENABLED=false; python -m telemetry_gateway.worker; }
+cmd_seed()     { ensure_env; local port key; port="$(grep -E '^API_PORT=' .env | cut -d= -f2)"; key="$(grep -E '^API_KEY=' .env | cut -d= -f2)"; API_URL="http://localhost:${port:-8000}" API_KEY="$key" python3 scripts/seed_demo.py; }
+cmd_mqtt-sub() { mosquitto_sub -h localhost -t 'plant/telemetry/#' -v; }
+
+main() {
+  local cmd="${1:-help}"; shift || true
+  if declare -F "cmd_$cmd" >/dev/null; then
+    "cmd_$cmd" "$@"
+  else
+    cmd_help; die "Unknown command: $cmd"
+  fi
+}
+main "$@"

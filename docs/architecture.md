@@ -1,0 +1,116 @@
+# System Architecture (High-Level Design)
+
+## Context
+
+```mermaid
+flowchart LR
+    subgraph OT["Control network (OT)"]
+        PLC1[PLC / drive / meter<br/>Modbus TCP]
+        PLC2[PLC / drive / meter<br/>Modbus TCP]
+    end
+    subgraph EDGE["Edge gateway (this project)"]
+        W[Acquisition worker]
+        API[REST API]
+        DB[(PostgreSQL)]
+        MQ[[MQTT broker]]
+    end
+    subgraph IT["Consumers (IT)"]
+        DASH[Dashboards]
+        MES[MES / ERP]
+        ANA[Analytics]
+    end
+    PLC1 -- polled --> W
+    PLC2 -- polled --> W
+    W --> DB
+    W --> MQ
+    API --> DB
+    MQ --> DASH
+    MQ --> ANA
+    API --> MES
+```
+
+The gateway sits at the boundary between the control network and the IT network. It is
+the **only** component that talks Modbus to the field devices; every consumer reads from
+the gateway instead.
+
+## Containers
+
+```mermaid
+flowchart TB
+    subgraph compose["docker compose"]
+        api["api<br/>FastAPI + Uvicorn<br/>:8000"]
+        worker["worker<br/>asyncio poll loop"]
+        db[("db<br/>PostgreSQL 16")]
+        mqtt[["mqtt<br/>Eclipse Mosquitto 2"]]
+        sim["simulator<br/>Modbus TCP server :5020<br/>(demo only)"]
+    end
+    worker -- "Modbus TCP" --> sim
+    worker -- "SQL" --> db
+    worker -- "MQTT QoS 1" --> mqtt
+    api -- "SQL" --> db
+```
+
+| Container | Responsibility | Scales |
+|---|---|---|
+| `api` | Configuration (devices, tags), history queries, alarm management, health | Horizontally (stateless) |
+| `worker` | Polling, decoding, deadband, alarm evaluation, publishing | One per device group |
+| `db` | Configuration and time-series storage | Vertically; TimescaleDB optional |
+| `mqtt` | Fan-out of live values to many subscribers | Broker clustering if needed |
+| `simulator` | Synthetic PLC for demos and tests | n/a |
+
+## Data flow for one poll cycle
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant W as Worker
+    participant P as PLC (Modbus TCP)
+    participant I as IngestService
+    participant DB as PostgreSQL
+    participant M as MQTT
+    W->>DB: load enabled devices + tags
+    loop each device (skipped while in backoff)
+        W->>P: Read Holding Registers (block)
+        P-->>W: registers
+        W->>W: decode + scale per tag
+        loop each tag value
+            W->>I: ingest(tag, value, ts)
+            alt outside deadband
+                I->>DB: INSERT measurement
+                I->>M: publish <prefix>/<device>/<tag>
+            end
+            I->>I: evaluate high/low with hysteresis
+            opt alarm raised or cleared
+                I->>DB: INSERT / UPDATE alarm
+                I->>M: publish .../alarm
+            end
+        end
+        W->>DB: device.online = true, last_seen
+    end
+```
+
+## Key design choices
+
+- **Separate API and worker processes.** Acquisition timing is not disturbed by API load,
+  and the API can be restarted without losing samples. See [ADR-0001](adr/0001-separate-api-and-worker.md).
+- **Report-by-exception with deadband.** Cuts storage and network traffic by 70-95 % on slow
+  process values. See [ADR-0002](adr/0002-deadband-and-hysteresis.md).
+- **MQTT for live data, REST + SQL for history.** See [ADR-0003](adr/0003-mqtt-for-distribution.md).
+- **Block reads.** Adjacent addresses are merged (gap ≤ 4, max 120 registers) so a device with
+  20 tags is usually read with 1-3 requests instead of 20.
+
+## Failure handling
+
+| Failure | Behaviour |
+|---|---|
+| Device unreachable | Marked offline, exponential backoff from poll interval to 30 s; other devices unaffected |
+| Modbus exception response | Treated as communication failure for that cycle |
+| MQTT broker down | Paho reconnects in the background; storage continues |
+| Database down | Cycle logs an error and retries next cycle; `/health/ready` returns 503 |
+| Worker crash | Container `restart: unless-stopped`; state is rebuilt from the database |
+
+## Extensions
+
+Write-back with permission checks, Modbus RTU via serial gateway, OPC UA server facade,
+TimescaleDB hypertables with continuous aggregates, Sparkplug B payloads, and per-site
+TLS certificates for MQTT.

@@ -1,0 +1,47 @@
+# Testing Strategy
+
+## Pyramid
+
+```mermaid
+flowchart TB
+    E2E["End-to-end (manual / CI optional)<br/>compose stack + simulator + seed"]
+    INT["Integration tests<br/>API with SQLite, worker cycle with fake reader"]
+    UNIT["Unit tests<br/>codec, alarms, block planning, backoff"]
+    E2E --> INT --> UNIT
+```
+
+| Level | Files | What is covered |
+|---|---|---|
+| Unit | `test_codec.py`, `test_alarms.py`, `test_poller.py` | All data types and word orders, error cases, alarm raise/clear/hysteresis, deadband, block merging, backoff |
+| Integration | `test_api.py`, `test_worker.py` | Auth, CRUD, validation, conflict handling, alarm lifecycle through the API, worker storing and publishing, offline handling |
+| End-to-end | `./entry.sh up && ./entry.sh seed` | Real Modbus traffic from the simulator into PostgreSQL and MQTT |
+
+## Running
+
+```bash
+./entry.sh test                 # pytest with coverage, JUnit XML in reports/
+./entry.sh test -k alarms       # subset
+./entry.sh lint                 # ruff lint + format check
+```
+
+Tests use a temporary SQLite database created fresh for each test, so they need no
+external services and run in a few seconds.
+
+## Test doubles
+
+- `FakeReader` implements `RegisterReader` with an in-memory register map and a
+  failure switch.
+- `NullPublisher` records published messages for assertions.
+
+## End-to-end verification
+
+1. `./entry.sh up && ./entry.sh seed`
+2. After ~60 s, `GET /api/v1/tags/3/aggregate` shows a growing `count`.
+3. The simulator raises motor temperature for 10 s every minute, so `GET /api/v1/alarms`
+   shows a `high` alarm on `motor_temp` that is raised and later cleared.
+4. `./entry.sh mqtt-sub` shows live messages.
+
+## CI
+
+`.github/workflows/ci.yml` runs lint and tests on every push / pull request, uploads JUnit
+and coverage reports, builds the Docker image and validates the compose file.
