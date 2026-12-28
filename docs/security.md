@@ -17,6 +17,7 @@ designed with IEC 62443 zone/conduit thinking: it is the single conduit between 
 ## Built-in controls
 
 - Secrets only via environment; `.env` is git-ignored and generated with random values.
+- The MQTT broker requires a login and is published on localhost only.
 - Container runs as a non-root user; minimal `python:slim` base; multi-stage build.
 - Input validation on every request body (types, ranges, name patterns).
 - SQL access only through SQLAlchemy (parameterised queries).
@@ -26,8 +27,8 @@ designed with IEC 62443 zone/conduit thinking: it is the single conduit between 
 
 - [ ] Generate a long `API_KEY` (`openssl rand -hex 32`) and rotate it periodically.
 - [ ] Terminate TLS at a reverse proxy; do not expose port 8000 directly.
-- [ ] Mosquitto: `allow_anonymous false`, password file, TLS listener on 8883, ACLs that make
-      consumers read-only.
+- [ ] Mosquitto: TLS listener on 8883, a separate login per consumer, and ACLs that make
+      consumers read-only. Anonymous access is already off.
 - [ ] Place the gateway in a DMZ with separate OT/IT interfaces and no routing between them.
 - [ ] Restrict PostgreSQL to the compose network (no published port).
 - [ ] Enable log shipping and alert on repeated 401 responses.

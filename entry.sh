@@ -104,10 +104,10 @@ cmd_clean()  {
   find . -name __pycache__ -type d -prune -exec rm -rf {} +
   log "Clean complete"
 }
-cmd_simulate() { ensure_venv; PYTHONPATH="$ROOT/src" python -m telemetry_gateway.simulator; }
+cmd_simulate() { ensure_env; ensure_venv; PYTHONPATH="$ROOT/src" python -m telemetry_gateway.simulator; }
 cmd_worker()   { ensure_env; ensure_venv; export DATABASE_URL="${DATABASE_URL_LOCAL:-sqlite:///./dev.db}" PYTHONPATH="$ROOT/src" MQTT_ENABLED=false; python -m telemetry_gateway.worker; }
 cmd_seed()     { ensure_env; local port key; port="$(grep -E '^API_PORT=' .env | cut -d= -f2)"; key="$(grep -E '^API_KEY=' .env | cut -d= -f2)"; API_URL="http://localhost:${port:-8000}" API_KEY="$key" python3 scripts/seed_demo.py; }
-cmd_mqtt-sub() { mosquitto_sub -h localhost -t 'plant/telemetry/#' -v; }
+cmd_mqtt-sub() { ensure_env; local user pw; user="$(grep -E '^MQTT_USERNAME=' .env | cut -d= -f2)"; pw="$(grep -E '^MQTT_PASSWORD=' .env | cut -d= -f2)"; mosquitto_sub -h localhost -u "$user" -P "$pw" -t 'plant/telemetry/#' -v; }
 
 main() {
   local cmd="${1:-help}"; shift || true
