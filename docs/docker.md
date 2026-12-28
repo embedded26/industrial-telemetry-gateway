@@ -49,7 +49,7 @@ For production remove the `simulator` service and point devices at real PLCs.
 | `DATABASE_URL` | built in compose | SQLAlchemy URL |
 | `MQTT_ENABLED` | true | Disable to run without a broker |
 | `MQTT_HOST` / `MQTT_PORT` | mqtt / 1883 | Broker address |
-| `MQTT_USERNAME` / `MQTT_PASSWORD` | – | Broker credentials (optional) |
+| `MQTT_USERNAME` / `MQTT_PASSWORD` | telemetry_gateway / generated | Broker credentials, required by Docker Compose |
 | `MQTT_TOPIC_PREFIX` | plant/telemetry | Topic root |
 | `POLL_INTERVAL_S` | 2.0 | Poll cycle |
 | `MODBUS_TIMEOUT_S` | 2.0 | Per-request timeout |

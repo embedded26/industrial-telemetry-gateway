@@ -31,7 +31,7 @@ network, with no IP forwarding between them. Only the gateway talks to PLCs.
 2. `./entry.sh setup`, then edit `.env`: strong `API_KEY`, database password, `APP_ENV=production`.
 3. Remove the `simulator` service from `docker-compose.yml` (or use an override file).
 4. Put the API behind a reverse proxy with TLS (nginx, Traefik or Caddy).
-5. Configure Mosquitto with a password file and TLS on 8883 (see [security.md](security.md)).
+5. Configure Mosquitto with TLS on 8883 (see [security.md](security.md)).
 6. `./entry.sh up`, then `./entry.sh health`.
 7. Register devices and tags through the API (or adapt `scripts/seed_demo.py`).
 8. Schedule database backups and the retention job.
