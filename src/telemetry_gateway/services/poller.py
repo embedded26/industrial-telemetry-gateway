@@ -1,17 +1,30 @@
 """Modbus TCP polling: groups contiguous registers into block reads per device."""
 
-import asyncio
 import logging
-from dataclasses import dataclass
+import math
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Protocol
 
 from telemetry_gateway.db.models import Device, Tag
 from telemetry_gateway.logging_config import log_extra
-from telemetry_gateway.services.codec import decode, register_count, to_engineering
+from telemetry_gateway.services.codec import (
+    DecodeError,
+    decode,
+    register_count,
+    to_engineering,
+)
 
 log = logging.getLogger(__name__)
 MAX_BLOCK = 120  # Modbus limit is 125 registers per read
+
+# Modbus exception codes that reject one request rather than report a failed device:
+# illegal function, illegal data address, illegal data value.
+REQUEST_REJECTED_CODES = frozenset({1, 2, 3})
+
+
+class RegisterError(Exception):
+    """The device answered, but refused to serve the requested registers."""
 
 
 class RegisterReader(Protocol):
@@ -28,6 +41,15 @@ class Block:
     start: int
     count: int
     tags: list[Tag]
+
+
+Sample = tuple[Tag, float, datetime]
+
+
+@dataclass
+class PollResult:
+    samples: list[Sample] = field(default_factory=list)
+    errors: dict[str, str] = field(default_factory=dict)  # tag name -> reason it has no value
 
 
 def plan_blocks(tags: list[Tag], max_gap: int = 4) -> list[Block]:
@@ -63,13 +85,21 @@ class PymodbusReader:
         return bool(self._client.connected)
 
     async def read(self, register_type: str, address: int, count: int, unit_id: int) -> list[int]:
+        from pymodbus.exceptions import ModbusException
+
         fn = (
             self._client.read_holding_registers
             if register_type == "holding"
             else self._client.read_input_registers
         )
-        rr = await fn(address, count=count, device_id=unit_id)
+        try:
+            rr = await fn(address, count=count, device_id=unit_id)
+        except ModbusException as exc:  # not an OSError, e.g. no response in time
+            raise ConnectionError(str(exc)) from exc
         if rr.isError():
+            code = getattr(rr, "exception_code", None)
+            if code in REQUEST_REJECTED_CODES:
+                raise RegisterError(f"modbus exception code {code}")
             raise ConnectionError(f"modbus exception: {rr}")
         return list(rr.registers)
 
@@ -77,25 +107,49 @@ class PymodbusReader:
         self._client.close()
 
 
-async def poll_device(device: Device, reader: RegisterReader) -> list[tuple[Tag, float, datetime]]:
-    """Read all tags of a device once. Raises ConnectionError on communication failure."""
+async def poll_device(device: Device, reader: RegisterReader) -> PollResult:
+    """Read all tags of a device once.
+
+    Raises ConnectionError on communication failure. A tag that cannot be read or decoded is
+    reported in `errors` and does not affect the other tags.
+    """
     if not await reader.connect():
         raise ConnectionError(f"cannot connect to {device.host}:{device.port}")
-    samples: list[tuple[Tag, float, datetime]] = []
+    result = PollResult()
     for block in plan_blocks(list(device.tags)):
-        regs = await reader.read(block.register_type, block.start, block.count, device.unit_id)
-        ts = datetime.now(UTC)
+        await _poll_block(block, device.unit_id, reader, result)
+    log.debug("polled", extra=log_extra(device=device.name, samples=len(result.samples)))
+    return result
+
+
+async def _poll_block(
+    block: Block, unit_id: int, reader: RegisterReader, result: PollResult
+) -> None:
+    try:
+        regs = await reader.read(block.register_type, block.start, block.count, unit_id)
+    except RegisterError as exc:
+        if len(block.tags) == 1:
+            result.errors[block.tags[0].name] = str(exc)
+            return
+        # One bad address fails the whole block, so read its tags one by one.
         for tag in block.tags:
-            i = tag.address - block.start
+            single = Block(block.register_type, tag.address, register_count(tag.data_type), [tag])
+            await _poll_block(single, unit_id, reader, result)
+        return
+    ts = datetime.now(UTC)
+    for tag in block.tags:
+        i = tag.address - block.start
+        try:
             raw = decode(regs[i : i + register_count(tag.data_type)], tag.data_type, tag.word_order)
-            samples.append((tag, round(to_engineering(raw, tag.scale, tag.offset), 6), ts))
-    log.debug("polled", extra=log_extra(device=device.name, samples=len(samples)))
-    return samples
+        except DecodeError as exc:
+            result.errors[tag.name] = str(exc)
+            continue
+        value = to_engineering(raw, tag.scale, tag.offset)
+        if not math.isfinite(value):
+            result.errors[tag.name] = f"value is not a finite number: {value}"
+            continue
+        result.samples.append((tag, round(value, 6), ts))
 
 
 def next_backoff(current: float, base: float, maximum: float) -> float:
     return min(maximum, max(base, current * 2))
-
-
-async def sleep(seconds: float) -> None:
-    await asyncio.sleep(seconds)

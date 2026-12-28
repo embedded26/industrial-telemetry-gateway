@@ -12,8 +12,8 @@ flowchart TB
 
 | Level | Files | What is covered |
 |---|---|---|
-| Unit | `test_codec.py`, `test_alarms.py`, `test_poller.py` | All data types and word orders, error cases, alarm raise/clear/hysteresis, deadband, block merging, backoff |
-| Integration | `test_api.py`, `test_worker.py` | Auth, CRUD, validation, conflict handling, alarm lifecycle through the API, worker storing and publishing, offline handling |
+| Unit | `test_codec.py`, `test_alarms.py`, `test_poller.py` | All data types and word orders, error cases, alarm raise/clear/hysteresis, deadband, block merging, refused registers, silent devices, backoff |
+| Integration | `test_api.py`, `test_worker.py`, `test_simulator.py` | Auth, CRUD, validation, conflict handling, alarm lifecycle through the API, worker storing and publishing, offline handling, concurrency, fault isolation, statement count, the real Modbus client against the simulator |
 | End-to-end | `./entry.sh up && ./entry.sh seed` | Real Modbus traffic from the simulator into PostgreSQL and MQTT |
 
 ## Running

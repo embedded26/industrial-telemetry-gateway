@@ -3,7 +3,7 @@
 from datetime import datetime
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, FiniteFloat, model_validator
 
 DataType = Literal["uint16", "int16", "uint32", "int32", "float32"]
 
@@ -41,13 +41,13 @@ class TagCreate(BaseModel):
     address: int = Field(ge=0, le=65535)
     data_type: DataType = "uint16"
     word_order: Literal["big", "little"] = "big"
-    scale: float = 1.0
-    offset: float = 0.0
+    scale: FiniteFloat = 1.0
+    offset: FiniteFloat = 0.0
     unit: str = Field(default="", max_length=16)
-    deadband: float = Field(default=0.0, ge=0)
-    alarm_low: float | None = None
-    alarm_high: float | None = None
-    alarm_hysteresis: float = Field(default=0.0, ge=0)
+    deadband: FiniteFloat = Field(default=0.0, ge=0)
+    alarm_low: FiniteFloat | None = None
+    alarm_high: FiniteFloat | None = None
+    alarm_hysteresis: FiniteFloat = Field(default=0.0, ge=0)
 
     @model_validator(mode="after")
     def check_limits(self) -> "TagCreate":
@@ -97,5 +97,5 @@ class AlarmOut(BaseModel):
 
 
 class ManualSample(BaseModel):
-    value: float
+    value: FiniteFloat
     ts: datetime | None = None

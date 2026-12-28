@@ -68,6 +68,16 @@ def test_sample_alarm_lifecycle(client):
     assert ack["acknowledged"] is True
 
 
+def test_non_finite_sample_is_rejected(client):
+    tag = create_tag(client, create_device(client)["id"])
+    r = client.post(
+        f"/api/v1/tags/{tag['id']}/samples",
+        content='{"value": NaN}',
+        headers={"Content-Type": "application/json"},
+    )
+    assert r.status_code == 422
+
+
 def test_measurements_and_aggregate(client):
     device = create_device(client)
     tag = create_tag(client, device["id"], deadband=1.0, alarm_high=None)
