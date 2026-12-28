@@ -16,7 +16,12 @@ from telemetry_gateway.db.models import Device
 from telemetry_gateway.db.session import session_factory
 from telemetry_gateway.logging_config import configure_logging, log_extra
 from telemetry_gateway.services.ingest import IngestService
-from telemetry_gateway.services.poller import PymodbusReader, next_backoff, poll_device
+from telemetry_gateway.services.poller import (
+    PymodbusReader,
+    RegisterReader,
+    next_backoff,
+    poll_device,
+)
 from telemetry_gateway.services.publisher import Publisher, build_publisher
 
 log = logging.getLogger("telemetry_gateway.worker")
@@ -29,7 +34,7 @@ class Worker:
         self.reader_factory = reader_factory or (
             lambda d: PymodbusReader(d.host, d.port, settings.modbus_timeout_s)
         )
-        self._readers: dict[int, object] = {}
+        self._readers: dict[int, RegisterReader] = {}
         self._backoff: dict[int, float] = {}
         self._next_try: dict[int, float] = {}
         self._stop = asyncio.Event()

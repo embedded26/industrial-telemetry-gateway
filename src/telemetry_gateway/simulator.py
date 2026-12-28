@@ -18,17 +18,16 @@ import math
 import random
 import time
 
-from pymodbus.datastore import (
-    ModbusDeviceContext,
-    ModbusSequentialDataBlock,
-    ModbusServerContext,
-)
+from pymodbus.constants import ExcCodes
 from pymodbus.server import StartAsyncTcpServer
+from pymodbus.simulator import DataType, SimData, SimDevice
 
 from telemetry_gateway.config import get_settings
 from telemetry_gateway.services.codec import encode
 
 log = logging.getLogger("simulator")
+
+READ_HOLDING_REGISTERS = 3
 
 
 def process_values(t: float) -> dict[str, float]:
@@ -52,23 +51,37 @@ def to_registers(v: dict[str, float]) -> list[int]:
     return regs
 
 
-async def update_loop(context: ModbusServerContext) -> None:
+def build_device() -> SimDevice:
+    """Unit 1 with 100 holding registers, refreshed from the process model on each read."""
     start = time.monotonic()
-    while True:
-        regs = to_registers(process_values(time.monotonic() - start))
-        context[1].setValues(3, 0, regs)  # function code 3 = holding registers
-        await asyncio.sleep(0.5)
+
+    async def refresh(
+        function_code: int,
+        start_address: int,
+        address: int,
+        count: int,
+        current_registers: list[int],
+        set_values: list[int] | list[bool] | None,
+    ) -> ExcCodes | None:
+        if function_code == READ_HOLDING_REGISTERS:
+            regs = to_registers(process_values(time.monotonic() - start))
+            current_registers[: len(regs)] = regs
+        return None
+
+    def block() -> list[SimData]:
+        return [SimData(0, values=[0] * 100, datatype=DataType.REGISTERS)]
+
+    # Separate tables: coils, discrete inputs, holding registers, input registers.
+    return SimDevice(id=1, simdata=([], [], block(), block()), action=refresh)
 
 
 async def main() -> None:
     logging.basicConfig(level=logging.INFO)
     settings = get_settings()
-    block = ModbusSequentialDataBlock(0, [0] * 100)
-    device = ModbusDeviceContext(hr=block, ir=ModbusSequentialDataBlock(0, [0] * 100))
-    context = ModbusServerContext(devices={1: device}, single=False)
-    asyncio.create_task(update_loop(context))
     log.info("simulator listening on %s:%s", settings.sim_host, settings.sim_port)
-    await StartAsyncTcpServer(context=context, address=(settings.sim_host, settings.sim_port))
+    await StartAsyncTcpServer(
+        context=build_device(), address=(settings.sim_host, settings.sim_port)
+    )
 
 
 if __name__ == "__main__":
