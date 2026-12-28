@@ -1,6 +1,6 @@
 [project]
 name = "industrial-telemetry-gateway"
-version = "1.0.0"
+version = "0.1.0"
 description = "Modbus TCP to MQTT/PostgreSQL telemetry gateway with alarms and a REST API"
 readme = "README.md"
 requires-python = ">=3.11"
