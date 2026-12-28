@@ -1,10 +1,13 @@
 """FastAPI application factory."""
 
 import logging
+import math
 import time
 import uuid
 
 from fastapi import Depends, FastAPI, Request
+from fastapi.encoders import jsonable_encoder
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
 from telemetry_gateway import __version__
@@ -42,6 +45,14 @@ def create_app() -> FastAPI:
             ),
         )
         return response
+
+    @app.exception_handler(RequestValidationError)
+    async def invalid_request(request: Request, exc: RequestValidationError):
+        # The error repeats the rejected input. NaN and infinity are not valid JSON, so send
+        # them as text; the default handler would fail with a 500 instead.
+        encoder = {float: lambda v: v if math.isfinite(v) else str(v)}
+        detail = jsonable_encoder(exc.errors(), custom_encoder=encoder)
+        return JSONResponse({"detail": detail}, status_code=422)
 
     @app.exception_handler(Exception)
     async def unhandled(request: Request, exc: Exception):

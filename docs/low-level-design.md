@@ -21,7 +21,7 @@ src/telemetry_gateway/
     ├── codec.py         Register decode/encode, scaling
     ├── poller.py        Block planning, Modbus reader, poll_device
     ├── alarms.py        Alarm decision + deadband functions (pure)
-    ├── ingest.py        Storage, alarms, publishing for one sample
+    ├── ingest.py        Storage, alarms, publishing for a batch
     └── publisher.py     MQTT / null publisher
 ```
 
@@ -33,8 +33,13 @@ classDiagram
         +run() async
         +run_cycle() int
         +stop()
-        -_backoff: dict
-        -_readers: dict
+        -_states: dict~int, DeviceState~
+    }
+    class DeviceState {
+        +host, port
+        +reader: RegisterReader
+        +backoff, next_try
+        +tag_errors: dict
     }
     class RegisterReader {
         <<protocol>>
@@ -45,7 +50,7 @@ classDiagram
     class PymodbusReader
     class IngestService {
         +ingest(tag, value, ts) bool
-        -_handle_alarms(tag, value, ts)
+        +ingest_batch(samples) int
     }
     class Publisher {
         <<protocol>>
@@ -57,7 +62,8 @@ classDiagram
     RegisterReader <|.. PymodbusReader
     Publisher <|.. MqttPublisher
     Publisher <|.. NullPublisher
-    Worker --> RegisterReader : per device
+    Worker --> DeviceState : per device
+    DeviceState --> RegisterReader
     Worker --> IngestService
     IngestService --> Publisher
 ```
@@ -106,7 +112,14 @@ logic fully unit-testable.
 ## Backoff
 
 On failure: `delay = min(max_backoff, max(poll_interval, previous * 2))`. The device is
-skipped until `loop.time() >= next_try`. A successful read resets the backoff.
+skipped until `loop.time() >= next_try`. A successful read resets the backoff, and so does
+editing the device's address.
+
+## Statements per device
+
+Each device costs a fixed number of SQL statements per cycle, whatever its tag count: previous
+values (only for tags with a deadband), active alarms, the device update, and one insert each
+for new measurements and alarms. Messages are published after the commit.
 
 ## Request handling
 
