@@ -7,6 +7,8 @@ All notable changes are documented here. The format follows
 ## [Unreleased]
 
 ### Added
+- CI runs the whole stack against the simulated PLC, through an outage of the database and of the
+  PLC.
 - `/metrics` in the Prometheus format, with the API key. Requests that crash are now logged and counted.
 - CI scans the image for known vulnerabilities, checks the code for security mistakes and fails if test
   coverage drops. A release needs matching versions and a changelog section, and its image has a
