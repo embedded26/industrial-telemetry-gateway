@@ -66,7 +66,9 @@ alarm in `GET /api/v1/alarms`.
 | `dev` | Run the API locally with SQLite and auto-reload |
 | `simulate` / `worker` | Run simulator or worker locally |
 | `test` / `lint` / `format` | Quality checks |
-| `clean` | Remove containers, volumes and caches |
+| `backup` / `restore` | Write the database to a file, or replace it with one |
+| `lock` | Update the pinned package versions |
+| `clean` | Remove containers, stored data and caches |
 
 ## Project structure
 

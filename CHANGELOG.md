@@ -29,6 +29,7 @@ All notable changes are documented here. The format follows
 - Wrong MQTT certificate settings stop the worker at start-up instead of turning MQTT off.
 
 ### Fixed
+- `./entry.sh setup` repeats an installation that was interrupted, and installs new package versions after an update.
 - The worker no longer collects every message in memory when MQTT is disabled.
 - The queue of messages for an unreachable broker is limited to 10,000.
 
