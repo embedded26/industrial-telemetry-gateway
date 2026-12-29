@@ -16,6 +16,7 @@ All notable changes are documented here. The format follows
 - A health check for the worker container.
 
 ### Changed
+- The image and CI use Python 3.15.
 - Measurement ids are 64-bit. Migration 0003 rewrites the table and locks it meanwhile.
 - Wrong MQTT certificate settings stop the worker at start-up instead of turning MQTT off.
 
