@@ -264,7 +264,7 @@ class Worker:
             started = asyncio.get_running_loop().time()
             try:
                 await self.run_cycle()
-                Path(self.settings.worker_heartbeat_file).touch()
+                Path(self.settings.worker_heartbeat_file).touch()  # noqa: ASYNC240
                 self._start_purge()
             except Exception:
                 log.exception("poll cycle failed")

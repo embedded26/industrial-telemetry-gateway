@@ -7,6 +7,10 @@ All notable changes are documented here. The format follows
 ## [Unreleased]
 
 ### Added
+- `/metrics` in the Prometheus format, with the API key. Requests that crash are now logged and counted.
+- CI scans the image for known vulnerabilities, checks the code for security mistakes and fails if test
+  coverage drops. A release needs matching versions and a changelog section, and its image has a
+  parts list (SBOM) and a build record.
 - `./entry.sh backup` and `restore`, tested in CI. The command in the documentation could write a
   damaged file when it was run in a terminal.
 - Samples wait in the worker's memory while the database is down, and are stored with their
@@ -16,6 +20,8 @@ All notable changes are documented here. The format follows
 - A health check for the worker container.
 
 ### Changed
+- Containers of this project run without extra Linux rights, and their logs are limited to 50 MB each.
+- `X-Request-ID` is kept only if it has at most 64 letters, digits, dots, dashes or underscores.
 - The image and CI use Python 3.15.
 - Measurement ids are 64-bit. Migration 0003 rewrites the table and locks it meanwhile.
 - Wrong MQTT certificate settings stop the worker at start-up instead of turning MQTT off.
