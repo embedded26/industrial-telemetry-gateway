@@ -7,6 +7,8 @@ All notable changes are documented here. The format follows
 ## [Unreleased]
 
 ### Added
+- `./entry.sh backup` and `restore`, tested in CI. The command in the documentation could write a
+  damaged file when it was run in a terminal.
 - Samples wait in the worker's memory while the database is down, and are stored with their
   original time afterwards (`BUFFER_MAX_SAMPLES`).
 - `RETENTION_DAYS` deletes old measurements. Without it, everything is kept as before.
