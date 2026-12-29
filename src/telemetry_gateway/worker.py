@@ -16,7 +16,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from sqlalchemy import select, update
-from sqlalchemy.exc import InterfaceError, OperationalError
+from sqlalchemy.exc import InterfaceError, InternalError, OperationalError
 from sqlalchemy.orm import selectinload
 
 from telemetry_gateway.config import Settings, get_settings
@@ -36,7 +36,8 @@ from telemetry_gateway.services.retention import purge_measurements
 
 log = logging.getLogger("telemetry_gateway.worker")
 
-DATABASE_DOWN = (OperationalError, InterfaceError)
+# InternalError: the server refuses to write, for example after a switch to its standby.
+DATABASE_DOWN = (OperationalError, InterfaceError, InternalError)
 PURGE_INTERVAL_S = 3600.0
 HEARTBEAT_LIMIT_S = 60.0
 SHUTDOWN_SAVE_S = 5.0
@@ -196,7 +197,8 @@ class Worker:
                 if seen:
                     db.execute(
                         update(Device)
-                        .where(Device.id == device.id)
+                        # It may have been switched off while it was polled.
+                        .where(Device.id == device.id, Device.enabled.is_(True))
                         .values(online=True, last_seen=seen)
                     )
                     db.commit()

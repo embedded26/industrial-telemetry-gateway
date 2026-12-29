@@ -27,11 +27,22 @@ All notable changes are documented here. The format follows
 - The image and CI use Python 3.15.
 - Measurement ids are 64-bit. Migration 0003 rewrites the table and locks it meanwhile.
 - Wrong MQTT certificate settings stop the worker at start-up instead of turning MQTT off.
+- A manual sample more than 5 minutes in the future is refused. It would hide the real values.
 
 ### Fixed
 - `./entry.sh setup` repeats an installation that was interrupted, and installs new package versions after an update.
 - The worker no longer collects every message in memory when MQTT is disabled.
 - The queue of messages for an unreachable broker is limited to 10,000.
+- Another `API_PORT` in `.env` moved the port inside the container too, so nothing answered.
+- Input that the service cannot use gets a clear 401, 413 or 422 instead of a 500: ids above 32 bits,
+  text with NUL characters, NaN and infinity, API keys that are not ASCII.
+- The size of a request body is limited before the key is checked.
+- A database host that vanished is noticed after 15 seconds, also on an open connection.
+- Null for a device field, and a tag name that is already in use, gave a 500 on update.
+- An alarm stayed active for ever when its limit was removed.
+- Values below 0.0000005, such as a pressure in a vacuum chamber, were stored as 0.
+- A device that is switched off no longer shows as online.
+- Samples are kept in memory when the database is read-only, for example after a switch to a standby.
 
 ## [0.1.0] - 2026-12-28
 First tagged release.

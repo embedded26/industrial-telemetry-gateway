@@ -20,12 +20,13 @@ def evaluate(
     """Decide which alarms to raise or clear for a new value.
 
     An alarm raises when the value crosses the limit and clears only after the value
-    returns past the limit by `hysteresis`, preventing chattering near the threshold.
+    returns past the limit by `hysteresis`, preventing chattering near the threshold. It also
+    clears when its limit was removed.
     """
     clear: list[str] = []
-    if "high" in active_kinds and high is not None and value <= high - hysteresis:
+    if "high" in active_kinds and (high is None or value <= high - hysteresis):
         clear.append("high")
-    if "low" in active_kinds and low is not None and value >= low + hysteresis:
+    if "low" in active_kinds and (low is None or value >= low + hysteresis):
         clear.append("low")
 
     if high is not None and value > high and "high" not in active_kinds:

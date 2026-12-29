@@ -4,13 +4,14 @@ import time
 from datetime import UTC, datetime, timedelta
 
 import pytest
-from sqlalchemy import event, select
-from sqlalchemy.exc import OperationalError
+from sqlalchemy import event, select, update
+from sqlalchemy.exc import InternalError, OperationalError
 
 from telemetry_gateway.config import get_settings
 from telemetry_gateway.db.models import Device, Measurement, Tag
 from telemetry_gateway.db.session import get_engine, session_factory
 from telemetry_gateway.services.codec import encode
+from telemetry_gateway.services.ingest import IngestService
 from telemetry_gateway.services.publisher import NullPublisher
 from telemetry_gateway.worker import Worker, heartbeat_is_fresh
 from tests.test_poller import FakeReader
@@ -349,3 +350,37 @@ def test_heartbeat_check(tmp_path):
     old = time.time() - 600
     os.utime(path, (old, old))
     assert not heartbeat_is_fresh(settings)
+
+
+def test_read_only_database_counts_as_an_outage(db, monkeypatch):
+    """After a switch to the standby, reading works but every write is refused."""
+    seed_devices(db, 1)
+    publisher = RecordingPublisher()
+    worker = counting_worker(publisher)
+
+    def refuse(self, samples):
+        raise InternalError("INSERT", {}, Exception("read-only transaction"))
+
+    with monkeypatch.context() as patch:
+        patch.setattr(IngestService, "ingest_batch", refuse)
+        run_cycles(worker, 2)
+    assert worker.buffered == 2
+    run_cycles(worker, 1)
+    assert worker.buffered == 0
+    assert len(stored_values(db)) == 3
+
+
+def test_device_switched_off_while_polled_stays_offline(db):
+    seed(db)
+
+    class SwitchedOff(FakeReader):
+        async def read(self, *args):
+            with session_factory()() as other:
+                other.execute(update(Device).values(enabled=False, online=False))
+                other.commit()
+            return await super().read(*args)
+
+    reader = SwitchedOff({"holding": {0: 100}, "input": {}})
+    asyncio.run(Worker(get_settings(), NullPublisher(), lambda d: reader).run_cycle())
+    db.expire_all()
+    assert db.scalar(select(Device.online)) is False
