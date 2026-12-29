@@ -88,6 +88,7 @@ sequenceDiagram
 - **Report-by-exception with deadband.** Cuts storage and network traffic by 70-95 % on slow
   process values. See [ADR-0002](adr/0002-deadband-and-hysteresis.md).
 - **MQTT for live data, REST + SQL for history.** See [ADR-0003](adr/0003-mqtt-for-distribution.md).
+- **Samples wait in memory while the database is down.** See [ADR-0004](adr/0004-buffer-samples-in-memory.md).
 - **Concurrent devices, one transaction each.** A slow device or a failed write stays with
   the device that caused it. Devices that share a host and port, such as units behind a serial
   gateway, take turns, because the gateway handles one request at a time. A cycle still ends

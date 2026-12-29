@@ -11,6 +11,7 @@
 | Signal | Healthy value |
 |---|---|
 | `/health/ready` | 200 `{"database":"up"}` |
+| Worker container | `healthy`: it finished a poll cycle within about a minute |
 | Worker log | no repeated `device offline` for production devices |
 | `GET /api/v1/devices` | `online: true`, `last_seen` within a few poll intervals |
 
@@ -31,6 +32,8 @@ docker compose logs worker --no-log-prefix | jq 'select(.level=="WARNING")'
 | No history stored but device online | Deadband too large | Lower tag `deadband` |
 | Alarms flicker | Hysteresis too small | Increase `alarm_hysteresis` |
 | `/health/ready` returns 503 | Database down or credentials wrong | `./entry.sh logs db`; check `.env` |
+| Worker logs `database unavailable, buffering samples` | Database down or restarting | Start the database and leave the worker running: the samples are in its memory |
+| Worker logs `mqtt messages are being dropped` | Broker away for longer than 10,000 messages | Restore the broker; history is complete in the database |
 | MQTT consumers get nothing | Broker down or wrong prefix | `./entry.sh logs mqtt`; `./entry.sh mqtt-sub` |
 | 401 on every call | Wrong key | Use `API_KEY` from `.env` in `X-API-Key` header |
 
@@ -43,7 +46,7 @@ register. The worker picks it up on the next cycle; no restart needed.
 
 **Rotate the API key:** update `API_KEY` in `.env`, run `./entry.sh restart`, update clients.
 
-**Free disk space:** run the retention SQL in [database.md](database.md#sizing), then
-`VACUUM (ANALYZE) measurements;`.
+**Free disk space:** lower `RETENTION_DAYS` and restart the worker. It deletes older
+measurements after its first cycle. Then run `VACUUM (ANALYZE) measurements;`.
 
 **Full reset (demo only):** `./entry.sh clean` removes containers *and* volumes.

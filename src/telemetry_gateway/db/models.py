@@ -3,6 +3,7 @@
 from datetime import UTC, datetime
 
 from sqlalchemy import (
+    BigInteger,
     Boolean,
     DateTime,
     Float,
@@ -65,7 +66,8 @@ class Measurement(Base):
     __tablename__ = "measurements"
     __table_args__ = (Index("ix_measurements_tag_ts", "tag_id", "ts"),)
 
-    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    # 32 bits run out after four months at the largest documented load.
+    id: Mapped[int] = mapped_column(BigInteger().with_variant(Integer, "sqlite"), primary_key=True)
     tag_id: Mapped[int] = mapped_column(ForeignKey("tags.id", ondelete="CASCADE"))
     ts: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
     value: Mapped[float] = mapped_column(Float, nullable=False)

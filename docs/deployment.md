@@ -34,7 +34,7 @@ network, with no IP forwarding between them. Only the gateway talks to PLCs.
 5. Configure Mosquitto with TLS on 8883 (see [security.md](security.md)).
 6. `./entry.sh up`, then `./entry.sh health`.
 7. Register devices and tags through the API (or adapt `scripts/seed_demo.py`).
-8. Schedule database backups and the retention job.
+8. Set `RETENTION_DAYS` and schedule database backups.
 
 ## Images and releases
 

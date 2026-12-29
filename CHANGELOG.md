@@ -6,6 +6,21 @@ All notable changes are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+- Samples wait in the worker's memory while the database is down, and are stored with their
+  original time afterwards (`BUFFER_MAX_SAMPLES`).
+- `RETENTION_DAYS` deletes old measurements. Without it, everything is kept as before.
+- MQTT over TLS, with optional client certificates, and `MQTT_CLIENT_ID`.
+- A health check for the worker container.
+
+### Changed
+- Measurement ids are 64-bit. Migration 0003 rewrites the table and locks it meanwhile.
+- Wrong MQTT certificate settings stop the worker at start-up instead of turning MQTT off.
+
+### Fixed
+- The worker no longer collects every message in memory when MQTT is disabled.
+- The queue of messages for an unreachable broker is limited to 10,000.
+
 ## [0.1.0] - 2026-12-28
 First tagged release.
 

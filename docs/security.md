@@ -34,6 +34,21 @@ designed with IEC 62443 zone/conduit thinking: it is the single conduit between 
 - [ ] Enable log shipping and alert on repeated 401 responses.
 - [ ] Back up the database and test restores.
 
+## MQTT over TLS
+
+Add a TLS listener to `docker/mosquitto/mosquitto.conf` and mount the certificates:
+
+```
+listener 8883
+cafile /mosquitto/certs/ca.pem
+certfile /mosquitto/certs/server.pem
+keyfile /mosquitto/certs/server.key
+```
+
+Then set `MQTT_TLS=true`, `MQTT_PORT=8883` and, for a private CA, `MQTT_CA_FILE`. The gateway
+always verifies the certificate, including the host name, so the certificate must name the
+host in `MQTT_HOST`. There is no setting to skip this check.
+
 ## Modbus note
 
 Modbus TCP has no authentication or encryption. Never expose PLCs to the IT network;
