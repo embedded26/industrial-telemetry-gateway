@@ -145,6 +145,30 @@ jobs:
           ./entry.sh restore saved.backup
           ready
           test "$(data)" = "$before"
+      - name: Read a simulated PLC, lose the database for 20 seconds, then lose the PLC
+        run: |
+          docker compose down -v
+          docker compose up -d --wait
+          ./entry.sh seed
+          KEY="$(grep '^API_KEY=' .env | cut -d= -f2)"
+          now() { date -u +%Y-%m-%dT%H:%M:%SZ; }
+          # Tag 2 is the pump flow, which changes in almost every reading.
+          samples() { curl -fsS -H "X-API-Key: $KEY" "http://localhost:8000/api/v1/tags/2/measurements?start=$1&end=$2" | jq length; }
+          at_least() {
+            for _ in {1..40}; do
+              n="$(samples "$2" "$3" || echo 0)"
+              if [ "$n" -ge "$1" ]; then echo "$n readings"; return; fi
+              sleep 3
+            done
+            echo "Only $n readings, expected $1"; return 1
+          }
+          at_least 3 2000-01-01T00:00:00Z 2100-01-01T00:00:00Z
+
+          lost="$(now)"; docker compose stop db; sleep 20; back="$(now)"; docker compose start db
+          at_least 5 "$lost" "$back"
+
+          docker compose stop simulator; sleep 10; docker compose start simulator
+          at_least 2 "$(now)" 2100-01-01T00:00:00Z
       - name: Show the logs
         if: failure()
         run: docker compose logs --tail 60

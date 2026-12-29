@@ -47,6 +47,11 @@ external services and run in a few seconds.
 `.github/workflows/ci.yml` runs lint and tests on every push / pull request, uploads JUnit
 and coverage reports, builds the Docker image and validates the compose file.
 
+## Simulated equipment
+
+CI starts the whole stack with the simulated PLC. It stops the database for 20 seconds and expects the
+readings of that time afterwards, then stops the PLC and expects the readings to continue.
+
 ## PostgreSQL
 
 The suite uses SQLite by default. CI also runs it on PostgreSQL 16, the deployed database,
