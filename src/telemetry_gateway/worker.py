@@ -1,17 +1,22 @@
 """Acquisition worker: polls every enabled device on a fixed cycle.
 
 Run with:  python -m telemetry_gateway.worker
+Health check:  python -m telemetry_gateway.worker --check
 """
 
 import asyncio
 import logging
 import signal
-from collections import defaultdict
+import sys
+import time
+from collections import defaultdict, deque
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
 
 from sqlalchemy import select, update
+from sqlalchemy.exc import InterfaceError, OperationalError
 from sqlalchemy.orm import selectinload
 
 from telemetry_gateway.config import Settings, get_settings
@@ -22,12 +27,19 @@ from telemetry_gateway.services.ingest import IngestService
 from telemetry_gateway.services.poller import (
     PymodbusReader,
     RegisterReader,
+    Sample,
     next_backoff,
     poll_device,
 )
 from telemetry_gateway.services.publisher import Publisher, build_publisher
+from telemetry_gateway.services.retention import purge_measurements
 
 log = logging.getLogger("telemetry_gateway.worker")
+
+DATABASE_DOWN = (OperationalError, InterfaceError)
+PURGE_INTERVAL_S = 3600.0
+HEARTBEAT_LIMIT_S = 60.0
+SHUTDOWN_SAVE_S = 5.0
 
 
 @dataclass
@@ -40,6 +52,7 @@ class DeviceState:
     backoff: float = 0.0
     next_try: float = 0.0
     tag_errors: dict[str, str] = field(default_factory=dict)
+    unsaved: deque[list[Sample]] = field(default_factory=deque)  # polls not yet in the database
 
 
 class Worker:
@@ -55,6 +68,11 @@ class Worker:
             lambda d: PymodbusReader(d.host, d.port, settings.modbus_timeout_s)
         )
         self._states: dict[int, DeviceState] = {}
+        self._devices: Sequence[Device] = []
+        self._database_up = True
+        self._save_until = 0.0
+        self._next_purge = 0.0
+        self._purge_task: asyncio.Task[None] | None = None
         self._stop = asyncio.Event()
 
     def stop(self) -> None:
@@ -66,15 +84,19 @@ class Worker:
         Devices are polled concurrently and each is stored in its own transaction, so a failure
         stays with the device that caused it. Devices that share a host and port, such as units
         behind one serial gateway, take turns because the gateway serves one request at a time.
+
+        While the database is down, the last known devices are polled and samples wait in memory.
         """
-        with session_factory()() as db:
-            devices = db.scalars(
-                select(Device)
-                .where(Device.enabled.is_(True))
-                # Tag.device too, because these objects are used after this session closes.
-                .options(selectinload(Device.tags).joinedload(Tag.device))
-            ).all()
+        try:
+            self._devices = self._load_devices()
+            self._set_database_up(True)
+        except DATABASE_DOWN as exc:
+            self._set_database_up(False, str(exc))
+        devices = self._devices
         self._sync_states(devices)
+        # A long outage leaves more than one cycle can store, so catch up over several.
+        self._save_until = time.monotonic() + self.settings.poll_interval_s
+        stored = sum(self._save(device) for device in devices)  # left over from an outage
         now = asyncio.get_running_loop().time()
         locks: defaultdict[tuple[str, int], asyncio.Lock] = defaultdict(asyncio.Lock)
         counts = await asyncio.gather(
@@ -84,20 +106,56 @@ class Worker:
                 if now >= self._states[device.id].next_try
             )
         )
-        return sum(counts)
+        self._limit_buffer()
+        return stored + sum(counts)
+
+    def _load_devices(self) -> Sequence[Device]:
+        with session_factory()() as db:
+            return db.scalars(
+                select(Device)
+                .where(Device.enabled.is_(True))
+                # Tag.device too, because these objects are used after this session closes.
+                .options(selectinload(Device.tags).joinedload(Tag.device))
+            ).all()
+
+    def _set_database_up(self, up: bool, error: str = "") -> None:
+        if up and not self._database_up:
+            log.info("database available again", extra=log_extra(buffered=self.buffered))
+        elif not up and self._database_up:
+            log.error("database unavailable, buffering samples", extra=log_extra(error=error))
+        self._database_up = up
+
+    @property
+    def buffered(self) -> int:
+        return sum(len(batch) for state in self._states.values() for batch in state.unsaved)
+
+    def _limit_buffer(self) -> None:
+        """Drop the oldest polls once more samples wait than the settings allow."""
+        excess = dropped = self.buffered - self.settings.buffer_max_samples
+        while excess > 0:
+            waiting = [state.unsaved for state in self._states.values() if state.unsaved]
+            excess -= len(min(waiting, key=lambda unsaved: unsaved[0][0][2]).popleft())
+        if dropped > 0:
+            log.error(
+                "buffer full, oldest samples dropped", extra=log_extra(dropped=dropped - excess)
+            )
 
     def _sync_states(self, devices: Sequence[Device]) -> None:
         """Keep one reader per device; replace it when the address changes."""
         current = {device.id: device for device in devices}
+        unsaved = {}
         for device_id, state in list(self._states.items()):
             device = current.get(device_id)
             if device is None or (device.host, device.port) != (state.host, state.port):
                 state.reader.close()
-                del self._states[device_id]
+                unsaved[device_id] = self._states.pop(device_id).unsaved
         for device in devices:
             if device.id not in self._states:
                 self._states[device.id] = DeviceState(
-                    device.host, device.port, self.reader_factory(device)
+                    device.host,
+                    device.port,
+                    self.reader_factory(device),
+                    unsaved=unsaved.get(device.id, deque()),
                 )
 
     async def _process(self, device: Device, endpoint_lock: asyncio.Lock) -> int:
@@ -119,20 +177,45 @@ class Worker:
                 "tag errors changed", extra=log_extra(device=device.name, errors=result.errors)
             )
             state.tag_errors = result.errors
+        if result.samples:
+            state.unsaved.append(result.samples)
+        return self._save(device, seen=datetime.now(UTC))
+
+    def _save(self, device: Device, seen: datetime | None = None) -> int:
+        """Store the device's waiting polls, oldest first; returns the number of samples.
+
+        Stores at least one poll, and more until the time set for this cycle is up.
+        """
+        unsaved = self._states[device.id].unsaved
+        known = {tag.id for tag in device.tags}
+        saved = 0
+        if not self._database_up or not (unsaved or seen):
+            return 0
         try:
             with session_factory()() as db:
-                db.execute(
-                    update(Device)
-                    .where(Device.id == device.id)
-                    .values(online=True, last_seen=datetime.now(UTC))
-                )
-                IngestService(db, self.publisher, self.settings.mqtt_topic_prefix).ingest_batch(
-                    result.samples
-                )
-        except Exception:
+                if seen:
+                    db.execute(
+                        update(Device)
+                        .where(Device.id == device.id)
+                        .values(online=True, last_seen=seen)
+                    )
+                    db.commit()
+                ingest = IngestService(db, self.publisher, self.settings.mqtt_topic_prefix)
+                while unsaved:
+                    # A tag may have been deleted while its samples were waiting.
+                    samples = [sample for sample in unsaved[0] if sample[0].id in known]
+                    ingest.ingest_batch(samples)
+                    unsaved.popleft()
+                    saved += len(samples)
+                    if time.monotonic() > self._save_until:
+                        break
+        except DATABASE_DOWN as exc:
+            self._set_database_up(False, str(exc))
+        except Exception:  # not caused by an outage, so trying the same samples again is no use
             log.exception("could not store samples", extra=log_extra(device=device.name))
-            return 0
-        return len(result.samples)
+            if unsaved:
+                unsaved.popleft()
+        return saved
 
     def _back_off(self, device: Device, state: DeviceState, error: str) -> None:
         state.reader.close()  # reconnect from a clean state on the next attempt
@@ -144,6 +227,8 @@ class Worker:
             "device offline",
             extra=log_extra(device=device.name, error=error, retry_in_s=state.backoff),
         )
+        if not self._database_up:
+            return
         try:
             with session_factory()() as db:
                 db.execute(
@@ -155,12 +240,32 @@ class Worker:
         except Exception:
             log.exception("could not mark device offline", extra=log_extra(device=device.name))
 
+    def _start_purge(self) -> None:
+        """Delete expired measurements once an hour, in a thread so that polling continues."""
+        now = asyncio.get_running_loop().time()
+        if not self.settings.retention_days or not self._database_up or now < self._next_purge:
+            return
+        self._next_purge = now + PURGE_INTERVAL_S
+        self._purge_task = asyncio.create_task(asyncio.to_thread(self._purge))
+
+    def _purge(self) -> None:
+        before = datetime.now(UTC) - timedelta(days=self.settings.retention_days)
+        try:
+            with session_factory()() as db:
+                deleted = purge_measurements(db, before)
+        except Exception:
+            log.exception("could not delete expired measurements")
+        else:
+            log.info("expired measurements deleted", extra=log_extra(count=deleted))
+
     async def run(self) -> None:
         log.info("worker started", extra=log_extra(interval_s=self.settings.poll_interval_s))
         while not self._stop.is_set():
             started = asyncio.get_running_loop().time()
             try:
                 await self.run_cycle()
+                Path(self.settings.worker_heartbeat_file).touch()
+                self._start_purge()
             except Exception:
                 log.exception("poll cycle failed")
             elapsed = asyncio.get_running_loop().time() - started
@@ -170,14 +275,33 @@ class Worker:
                 )
             except TimeoutError:
                 pass
+        if self._purge_task:
+            await self._purge_task
+        self._database_up = True  # one last try for samples that are still waiting
+        self._save_until = time.monotonic() + SHUTDOWN_SAVE_S
+        for device in self._devices:
+            self._save(device)
+        if self.buffered:
+            log.error("samples lost at shutdown", extra=log_extra(count=self.buffered))
         for state in self._states.values():
             state.reader.close()
         self.publisher.close()
         log.info("worker stopped")
 
 
+def heartbeat_is_fresh(settings: Settings) -> bool:
+    """Whether a worker on this machine finished a poll cycle recently."""
+    try:
+        age = time.time() - Path(settings.worker_heartbeat_file).stat().st_mtime
+    except FileNotFoundError:
+        return False
+    return age < HEARTBEAT_LIMIT_S + 3 * settings.poll_interval_s
+
+
 def main() -> None:
     settings = get_settings()
+    if "--check" in sys.argv[1:]:
+        sys.exit(0 if heartbeat_is_fresh(settings) else 1)
     configure_logging(settings.log_level)
     worker = Worker(settings, build_publisher(settings))
     loop = asyncio.new_event_loop()

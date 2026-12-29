@@ -22,6 +22,7 @@ src/telemetry_gateway/
     ├── poller.py        Block planning, Modbus reader, poll_device
     ├── alarms.py        Alarm decision + deadband functions (pure)
     ├── ingest.py        Storage, alarms, publishing for a batch
+    ├── retention.py     Deletes expired measurements
     └── publisher.py     MQTT / null publisher
 ```
 

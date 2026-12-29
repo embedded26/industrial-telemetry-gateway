@@ -51,7 +51,13 @@ For production remove the `simulator` service and point devices at real PLCs.
 | `MQTT_HOST` / `MQTT_PORT` | mqtt / 1883 | Broker address |
 | `MQTT_USERNAME` / `MQTT_PASSWORD` | telemetry_gateway / generated | Broker credentials, required by Docker Compose |
 | `MQTT_TOPIC_PREFIX` | plant/telemetry | Topic root |
+| `MQTT_CLIENT_ID` | telemetry-gateway | Must be unique per broker |
+| `MQTT_TLS` | false | Encrypt the connection and verify the broker's certificate |
+| `MQTT_CA_FILE` | system CAs | CA certificate, for a broker with a private CA |
+| `MQTT_CERT_FILE` / `MQTT_KEY_FILE` | none | Client certificate, if the broker asks for one |
 | `POLL_INTERVAL_S` | 2.0 | Poll cycle |
+| `BUFFER_MAX_SAMPLES` | 500000 | Samples kept in memory while the database is down |
+| `RETENTION_DAYS` | 0 (90 in `.env.example`) | Delete older measurements; 0 keeps everything |
 | `MODBUS_TIMEOUT_S` | 2.0 | Per-request timeout |
 | `MAX_BACKOFF_S` | 30 | Upper bound for offline retry delay |
 | `SIM_PORT` | 5020 | Simulator port |

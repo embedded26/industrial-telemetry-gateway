@@ -34,7 +34,7 @@ network, with no IP forwarding between them. Only the gateway talks to PLCs.
 5. Configure Mosquitto with TLS on 8883 (see [security.md](security.md)).
 6. `./entry.sh up`, then `./entry.sh health`.
 7. Register devices and tags through the API (or adapt `scripts/seed_demo.py`).
-8. Schedule database backups and the retention job.
+8. Set `RETENTION_DAYS` and schedule database backups.
 
 ## Images and releases
 
@@ -44,10 +44,14 @@ network, with no IP forwarding between them. Only the gateway talks to PLCs.
 ## Backups
 
 ```bash
-docker compose exec db pg_dump -U "$POSTGRES_USER" -Fc "$POSTGRES_DB" > backup_$(date +%F).dump
-# restore
-docker compose exec -T db pg_restore -U "$POSTGRES_USER" -d "$POSTGRES_DB" --clean < backup.dump
+./entry.sh backup                # writes the database to backups/<time>.dump
+./entry.sh restore <file>        # stops the services, loads the file, starts them again
 ```
+
+Run `backup` from cron and copy the files to another machine, together with `.env`: it holds the
+passwords, and the backup does not. `restore` keeps the data it replaces in a second database and says
+how to delete it. If the backup cannot be loaded, the current database stays as it is, and `./entry.sh up` starts the services
+again. CI runs both commands on every change.
 
 ## Upgrades
 

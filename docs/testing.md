@@ -31,7 +31,8 @@ external services and run in a few seconds.
 
 - `FakeReader` implements `RegisterReader` with an in-memory register map and a
   failure switch.
-- `NullPublisher` records published messages for assertions.
+- `RecordingPublisher` (in `test_worker.py`) records published messages for assertions.
+- Database outages are simulated by replacing the worker's session factory.
 
 ## End-to-end verification
 

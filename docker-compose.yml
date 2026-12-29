@@ -59,7 +59,11 @@ services:
       api:
         condition: service_healthy
     healthcheck:
-      disable: true
+      test: ["CMD", "python", "-m", "telemetry_gateway.worker", "--check"]
+      interval: 30s
+      timeout: 10s
+      start_period: 30s
+      retries: 3
 
   simulator:
     build: .

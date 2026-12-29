@@ -30,6 +30,7 @@ flowchart LR
 | `services.alarms` | Pure functions: alarm decision, deadband test | – |
 | `services.poller` | Block planning, `PymodbusReader`, `poll_device` | codec, pymodbus |
 | `services.ingest` | Persist sample, update alarms, publish | alarms, models, publisher |
+| `services.retention` | Delete measurements older than `RETENTION_DAYS` | models |
 | `services.publisher` | `MqttPublisher` (paho), `NullPublisher` | paho-mqtt |
 | `worker` | Poll loop, backoff, online state, graceful shutdown | poller, ingest |
 | `api.deps` | API-key check using constant-time comparison | config |

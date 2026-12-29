@@ -54,6 +54,7 @@ redistributes the data over **MQTT** and a **REST API** to any number of consume
 | NFR-6 | Liveness and readiness endpoints for orchestration. |
 | NFR-7 | Schema changes are versioned through migrations. |
 | NFR-8 | Runs on a small edge PC (2 vCPU, 2 GB RAM) for 50 devices / 2 000 tags at 1 s cycle. |
+| NFR-9 | A database outage must not lose readings, within the limits of the memory buffer. |
 
 ## Out of scope
 

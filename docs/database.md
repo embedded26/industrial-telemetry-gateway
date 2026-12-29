@@ -39,7 +39,7 @@ erDiagram
         float alarm_hysteresis
     }
     MEASUREMENTS {
-        int id PK
+        bigint id PK
         int tag_id FK
         timestamptz ts
         float value
@@ -77,13 +77,12 @@ erDiagram
 ## Sizing
 
 With 2 000 tags at 1 s polling and a typical 10 % change rate after deadband filtering,
-the gateway stores about 17 million rows per day (~1.2 GB/day in PostgreSQL). Plan a
-retention policy:
+the gateway stores about 17 million rows per day (~1.2 GB/day in PostgreSQL).
 
-```sql
--- Keep 90 days of raw data (run daily from cron or pg_cron)
-DELETE FROM measurements WHERE ts < now() - interval '90 days';
-```
+Set `RETENTION_DAYS` to limit this. The worker then deletes older measurements once an hour,
+in small transactions. The newest value of each tag stays, because an unchanged value is
+stored only once. Alarms are never deleted. New installations keep 90 days (`.env.example`);
+without the setting, everything is kept.
 
 For longer retention, convert `measurements` to a TimescaleDB hypertable and add a
 continuous aggregate for 1-minute averages (see [deployment.md](deployment.md#scaling)).
@@ -97,3 +96,7 @@ alembic revision -m "msg"     # new migration (edit the generated file)
 ```
 
 Migrations run automatically when the `api` container starts.
+
+Migration 0003 makes measurement ids 64-bit. PostgreSQL rewrites the table for this and locks
+it meanwhile. Readings wait in the worker's memory during that time, see
+[ADR-0004](adr/0004-buffer-samples-in-memory.md). With a long history, try it on a copy first.
