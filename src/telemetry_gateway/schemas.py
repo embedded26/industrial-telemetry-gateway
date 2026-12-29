@@ -1,11 +1,12 @@
 """Pydantic request/response models with validation rules."""
 
-from datetime import datetime
+from datetime import UTC, datetime, timedelta
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field, FiniteFloat, model_validator
+from pydantic import BaseModel, ConfigDict, Field, FiniteFloat, field_validator, model_validator
 
 DataType = Literal["uint16", "int16", "uint32", "int32", "float32"]
+CLOCK_TOLERANCE = timedelta(minutes=5)
 
 
 class DeviceCreate(BaseModel):
@@ -21,6 +22,13 @@ class DeviceUpdate(BaseModel):
     port: int | None = Field(default=None, ge=1, le=65535)
     unit_id: int | None = Field(default=None, ge=0, le=247)
     enabled: bool | None = None
+
+    @model_validator(mode="after")
+    def refuse_null(self) -> "DeviceUpdate":
+        """Leave a field out to keep it. None of them can be empty."""
+        if empty := [name for name in self.model_fields_set if getattr(self, name) is None]:
+            raise ValueError(f"must not be null: {', '.join(sorted(empty))}")
+        return self
 
 
 class DeviceOut(BaseModel):
@@ -99,3 +107,17 @@ class AlarmOut(BaseModel):
 class ManualSample(BaseModel):
     value: FiniteFloat
     ts: datetime | None = None
+
+    @field_validator("ts")
+    @classmethod
+    def not_in_the_future(cls, ts: datetime | None) -> datetime | None:
+        """Such a sample would stay the latest one and hide the real values until then."""
+        if ts is None:
+            return None
+        try:
+            ts = (ts if ts.tzinfo else ts.replace(tzinfo=UTC)).astimezone(UTC)
+        except OverflowError:
+            raise ValueError("ts is out of range") from None
+        if ts > datetime.now(UTC) + CLOCK_TOLERANCE:
+            raise ValueError("ts is in the future, check the clock")
+        return ts

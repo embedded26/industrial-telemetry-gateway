@@ -148,7 +148,12 @@ async def _poll_block(
         if not math.isfinite(value):
             result.errors[tag.name] = f"value is not a finite number: {value}"
             continue
-        result.samples.append((tag, round(value, 6), ts))
+        result.samples.append((tag, without_noise(value), ts))
+
+
+def without_noise(value: float) -> float:
+    """Hide the last digits of a 32-bit float, but keep small values such as a vacuum pressure."""
+    return round(value, 6) if abs(value) >= 1 else float(f"{value:.7g}")
 
 
 def next_backoff(current: float, base: float, maximum: float) -> float:

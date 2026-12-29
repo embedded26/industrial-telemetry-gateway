@@ -35,3 +35,7 @@ def test_deadband():
     assert not outside_deadband(10.0, 10.3, 0.5)
     assert outside_deadband(10.0, 10.5, 0.5)
     assert outside_deadband(10.0, 10.01, 0.0)
+
+
+def test_alarm_ends_when_its_limit_is_removed():
+    assert evaluate(95, None, None, 2, {"high", "low"}).clear_kinds == ("high", "low")

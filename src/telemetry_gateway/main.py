@@ -10,10 +10,12 @@ from fastapi import Depends, FastAPI, Request
 from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
+from sqlalchemy.exc import DataError
 
 from telemetry_gateway import __version__, metrics
 from telemetry_gateway.api.deps import require_api_key
 from telemetry_gateway.api.routes import devices, health, tags
+from telemetry_gateway.body_limit import BodyLimitMiddleware
 from telemetry_gateway.config import get_settings
 from telemetry_gateway.logging_config import configure_logging, log_extra
 
@@ -29,6 +31,8 @@ def create_app() -> FastAPI:
         version=__version__,
         description="Modbus TCP acquisition, alarming and telemetry API.",
     )
+
+    app.add_middleware(BodyLimitMiddleware)
 
     @app.middleware("http")
     async def request_log(request: Request, call_next):
@@ -62,6 +66,12 @@ def create_app() -> FastAPI:
         encoder = {float: lambda v: v if math.isfinite(v) else str(v)}
         detail = jsonable_encoder(exc.errors(), custom_encoder=encoder)
         return JSONResponse({"detail": detail}, status_code=422)
+
+    @app.exception_handler(DataError)
+    async def value_out_of_range(request: Request, exc: DataError):
+        # PostgreSQL refuses, for example, an id above 32 bits or text with a NUL character.
+        log.warning("value refused by the database", extra=log_extra(path=request.url.path))
+        return JSONResponse({"detail": "a value is outside the supported range"}, status_code=422)
 
     @app.exception_handler(Exception)
     async def unhandled(request: Request, exc: Exception):

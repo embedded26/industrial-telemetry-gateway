@@ -2,6 +2,7 @@ from datetime import datetime
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy import func, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from telemetry_gateway.config import get_settings
@@ -38,7 +39,11 @@ def replace_tag(tag_id: int, body: TagCreate, db: Session = Depends(get_db)):
     tag = _get_tag(db, tag_id)
     for key, value in body.model_dump().items():
         setattr(tag, key, value)
-    db.commit()
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(status.HTTP_409_CONFLICT, "tag name already exists on device") from None
     db.refresh(tag)
     return tag
 

@@ -10,6 +10,7 @@ from telemetry_gateway.services.poller import (
     next_backoff,
     plan_blocks,
     poll_device,
+    without_noise,
 )
 
 
@@ -142,3 +143,16 @@ def test_backoff_doubles_and_caps():
     assert next_backoff(0, 2, 30) == 2
     assert next_backoff(2, 2, 30) == 4
     assert next_backoff(20, 2, 30) == 30
+
+
+@pytest.mark.parametrize(
+    ("value", "stored"),
+    [
+        (1.234e-7, 1.234e-7),  # a pressure in a vacuum chamber
+        (0.10000000149011612, 0.1),  # 0.1 as a 32-bit float
+        (123456.7890625, 123456.789062),
+        (0.0, 0.0),
+    ],
+)
+def test_small_values_survive_rounding(value, stored):
+    assert without_noise(value) == stored

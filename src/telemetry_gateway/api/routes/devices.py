@@ -45,6 +45,8 @@ def update_device(device_id: int, body: DeviceUpdate, db: Session = Depends(get_
     device = _get_device(db, device_id)
     for key, value in body.model_dump(exclude_unset=True).items():
         setattr(device, key, value)
+    if not device.enabled:
+        device.online = False  # nobody polls it any more
     db.commit()
     db.refresh(device)
     return device
