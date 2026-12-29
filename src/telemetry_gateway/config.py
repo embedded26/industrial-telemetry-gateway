@@ -38,7 +38,7 @@ class Settings(BaseSettings):
     retention_days: int = Field(default=0, ge=0)
     worker_heartbeat_file: str = str(Path(gettempdir()) / "telemetry-worker.heartbeat")
 
-    sim_host: str = "0.0.0.0"
+    sim_host: str = "0.0.0.0"  # noqa: S104 (inside a container)
     sim_port: int = 5020
 
     @field_validator("api_key")

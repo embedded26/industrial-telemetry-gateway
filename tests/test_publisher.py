@@ -15,14 +15,18 @@ def settings(**values):
 def test_messages_wait_while_the_broker_is_away_until_the_queue_is_full(monkeypatch, caplog):
     monkeypatch.setattr(MqttPublisher, "MAX_QUEUED", 3)
     publisher = build_publisher(settings())
+
+    def drops_logged():  # the network thread logs too, at a moment of its own
+        return len([r for r in caplog.records if "being dropped" in r.getMessage()])
+
     try:
         with caplog.at_level(logging.ERROR):
             for i in range(3):
                 publisher.publish("t", {"value": i})
-            assert not caplog.records
+            assert drops_logged() == 0
             for i in range(5):
                 publisher.publish("t", {"value": i})
-        assert len([r for r in caplog.records if "being dropped" in r.message]) == 1
+        assert drops_logged() == 1
     finally:
         publisher.close()
 
