@@ -20,7 +20,7 @@ All notable changes are documented here. The format follows
 - `RETENTION_DAYS` deletes old measurements. Without it, everything is kept as before.
 - MQTT over TLS, with optional client certificates, and `MQTT_CLIENT_ID`.
 - A health check for the worker container.
-- A release workflow that builds and signs everything for a tag and leaves a draft, which a person reads and publishes. It can be rehearsed.
+- A release workflow that builds and signs everything for a version and leaves a draft, which a person reads and publishes. It can be rehearsed.
 - CodeQL and a check of new dependencies on every pull request.
 - Issue forms, and release notes in `docs/releases/`.
 

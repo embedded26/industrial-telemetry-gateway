@@ -39,7 +39,7 @@ network, with no IP forwarding between them. Only the gateway talks to PLCs.
 ## Images and releases
 
 - CI builds the image on every push and validates the compose file.
-- Tagging `vX.Y.Z` publishes `ghcr.io/<owner>/industrial-telemetry-gateway:X.Y.Z`.
+- The `Release` workflow, started with a version, publishes `ghcr.io/<owner>/industrial-telemetry-gateway:vX.Y.Z`.
 
 ## Backups
 
