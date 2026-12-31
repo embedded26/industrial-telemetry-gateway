@@ -1,3 +1,10 @@
+from datetime import UTC, datetime, timedelta
+
+from sqlalchemy import update
+
+from telemetry_gateway.db.models import Device
+
+
 def create_device(client, name="plc-1"):
     r = client.post("/api/v1/devices", json={"name": name, "host": "10.0.0.5", "port": 502})
     assert r.status_code == 201, r.text
@@ -91,3 +98,27 @@ def test_measurements_and_aggregate(client):
 
 def test_unknown_tag_404(client):
     assert client.get("/api/v1/tags/999/measurements").status_code == 404
+
+
+def test_an_old_sample_completes_the_history_but_not_the_alarms(client):
+    tag = create_tag(client, create_device(client)["id"], deadband=1.0)
+    url = f"/api/v1/tags/{tag['id']}/samples"
+    client.post(url, json={"value": 80})
+    raised = client.get("/api/v1/alarms").json()
+    for value in (20, 90):
+        old = {"value": value, "ts": "2026-01-01T00:00:00Z"}
+        assert client.post(url, json=old).json() == {"stored": True}
+    assert client.get("/api/v1/alarms").json() == raised
+    assert len(client.get(f"/api/v1/tags/{tag['id']}/measurements").json()) == 3
+    client.post(url, json={"value": 70})
+    assert client.get("/api/v1/alarms", params={"active": True}).json() == []
+
+
+def test_a_device_is_offline_when_nobody_polls_it_any_more(client, db):
+    device = create_device(client)
+    for age_s, online in ((5, True), (3600, False)):
+        seen = datetime.now(UTC) - timedelta(seconds=age_s)
+        db.execute(update(Device).values(online=True, last_seen=seen))
+        db.commit()
+        assert client.get(f"/api/v1/devices/{device['id']}").json()["online"] is online
+        assert client.get("/api/v1/devices").json()[0]["online"] is online
