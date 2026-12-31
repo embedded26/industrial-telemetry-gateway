@@ -3,7 +3,7 @@
 from collections.abc import Iterable
 from datetime import UTC, datetime
 
-from sqlalchemy import select
+from sqlalchemy import exists, or_, select
 from sqlalchemy.orm import Session
 
 from telemetry_gateway.db.models import Alarm, Measurement, Tag
@@ -19,8 +19,23 @@ class IngestService:
         self._outbox: list[tuple[str, dict]] = []
 
     def ingest(self, tag: Tag, value: float, ts: datetime | None = None) -> bool:
-        """Returns True if the sample was stored (outside deadband)."""
+        """Returns True if the sample was stored (outside deadband).
+
+        A sample older than what is known about the tag completes the history. It says nothing
+        about the present, so it does not touch the alarms.
+        """
+        if ts and self._is_history(tag, ts):
+            self.db.add(Measurement(tag_id=tag.id, ts=ts, value=value))
+            self.db.commit()
+            return True
         return self.ingest_batch([(tag, value, ts or datetime.now(UTC))]) == 1
+
+    def _is_history(self, tag: Tag, ts: datetime) -> bool:
+        newer_value = exists().where(Measurement.tag_id == tag.id, Measurement.ts > ts)
+        newer_alarm = exists().where(
+            Alarm.tag_id == tag.id, or_(Alarm.raised_at > ts, Alarm.cleared_at > ts)
+        )
+        return bool(self.db.scalar(select(or_(newer_value, newer_alarm))))
 
     def ingest_batch(self, samples: Iterable[tuple[Tag, float, datetime]]) -> int:
         """Store samples in one transaction and return how many were outside their deadband.

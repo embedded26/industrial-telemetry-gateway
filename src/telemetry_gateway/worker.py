@@ -40,6 +40,7 @@ log = logging.getLogger("telemetry_gateway.worker")
 DATABASE_DOWN = (OperationalError, InterfaceError, InternalError)
 PURGE_INTERVAL_S = 3600.0
 HEARTBEAT_LIMIT_S = 60.0
+POLL_LIMIT_S = 300.0  # far above the slowest real device, so that no poll hangs forever
 SHUTDOWN_SAVE_S = 5.0
 
 
@@ -47,8 +48,7 @@ SHUTDOWN_SAVE_S = 5.0
 class DeviceState:
     """What the worker remembers about a device between cycles."""
 
-    host: str
-    port: int
+    device: Device  # as of the latest cycle
     reader: RegisterReader
     backoff: float = 0.0
     next_try: float = 0.0
@@ -69,6 +69,8 @@ class Worker:
             lambda d: PymodbusReader(d.host, d.port, settings.modbus_timeout_s)
         )
         self._states: dict[int, DeviceState] = {}
+        self._polls: dict[int, asyncio.Task[int]] = {}  # by device id; may outlast a cycle
+        self._endpoints: defaultdict[tuple[str, int], asyncio.Lock] = defaultdict(asyncio.Lock)
         self._devices: Sequence[Device] = []
         self._database_up = True
         self._save_until = 0.0
@@ -79,8 +81,11 @@ class Worker:
     def stop(self) -> None:
         self._stop.set()
 
-    async def run_cycle(self) -> int:
+    async def run_cycle(self, patience_s: float | None = None) -> int:
         """Poll all devices once; returns number of samples ingested.
+
+        Waits at most `patience_s` for the answers. A poll that takes longer goes on, and its
+        device is left out of the next cycles until it ends, so the other devices keep their pace.
 
         Devices are polled concurrently and each is stored in its own transaction, so a failure
         stays with the device that caused it. Devices that share a host and port, such as units
@@ -99,16 +104,18 @@ class Worker:
         self._save_until = time.monotonic() + self.settings.poll_interval_s
         stored = sum(self._save(device) for device in devices)  # left over from an outage
         now = asyncio.get_running_loop().time()
-        locks: defaultdict[tuple[str, int], asyncio.Lock] = defaultdict(asyncio.Lock)
-        counts = await asyncio.gather(
-            *(
-                self._process(device, locks[(device.host, device.port)])
-                for device in devices
-                if now >= self._states[device.id].next_try
-            )
-        )
+        for device in devices:
+            state = self._states[device.id]
+            if device.id not in self._polls and now >= state.next_try:
+                self._polls[device.id] = asyncio.create_task(self._process(state))
+        if self._polls:
+            await asyncio.wait(self._polls.values(), timeout=patience_s)
+        for device_id, poll in list(self._polls.items()):
+            if poll.done():
+                del self._polls[device_id]
+                stored += poll.result()
         self._limit_buffer()
-        return stored + sum(counts)
+        return stored
 
     def _load_devices(self) -> Sequence[Device]:
         with session_factory()() as db:
@@ -143,30 +150,38 @@ class Worker:
 
     def _sync_states(self, devices: Sequence[Device]) -> None:
         """Keep one reader per device; replace it when the address changes."""
+
+        def address(device: Device) -> tuple[str, int, int]:
+            return device.host, device.port, device.unit_id
+
         current = {device.id: device for device in devices}
         unsaved = {}
         for device_id, state in list(self._states.items()):
             device = current.get(device_id)
-            if device is None or (device.host, device.port) != (state.host, state.port):
+            if device is None or address(device) != address(state.device):
+                if poll := self._polls.pop(device_id, None):
+                    poll.cancel()  # its answer would come from the old address
                 state.reader.close()
                 unsaved[device_id] = self._states.pop(device_id).unsaved
         for device in devices:
-            if device.id not in self._states:
+            if device.id in self._states:
+                self._states[device.id].device = device
+            else:
                 self._states[device.id] = DeviceState(
-                    device.host,
-                    device.port,
+                    device,
                     self.reader_factory(device),
                     unsaved=unsaved.get(device.id, deque()),
                 )
 
-    async def _process(self, device: Device, endpoint_lock: asyncio.Lock) -> int:
+    async def _process(self, state: DeviceState) -> int:
         """Poll and store one device. Never raises, so other devices are not affected."""
-        state = self._states[device.id]
+        device = state.device
         try:
-            async with endpoint_lock:
-                result = await poll_device(device, state.reader)
+            async with self._endpoints[(device.host, device.port)]:
+                async with asyncio.timeout(POLL_LIMIT_S):
+                    result = await poll_device(device, state.reader)
         except (ConnectionError, OSError, TimeoutError) as exc:
-            self._back_off(device, state, str(exc))
+            self._back_off(device, state, str(exc) or "poll took too long")
             return 0
         except Exception as exc:
             log.exception("unexpected poll error", extra=log_extra(device=device.name))
@@ -180,7 +195,8 @@ class Worker:
             state.tag_errors = result.errors
         if result.samples:
             state.unsaved.append(result.samples)
-        return self._save(device, seen=datetime.now(UTC))
+        # Its tags may have changed during a long poll, so use the device as it is now.
+        return self._save(state.device, seen=datetime.now(UTC))
 
     def _save(self, device: Device, seen: datetime | None = None) -> int:
         """Store the device's waiting polls, oldest first; returns the number of samples.
@@ -265,7 +281,7 @@ class Worker:
         while not self._stop.is_set():
             started = asyncio.get_running_loop().time()
             try:
-                await self.run_cycle()
+                await self.run_cycle(self.settings.poll_interval_s)
                 Path(self.settings.worker_heartbeat_file).touch()  # noqa: ASYNC240
                 self._start_purge()
             except Exception:
@@ -277,6 +293,9 @@ class Worker:
                 )
             except TimeoutError:
                 pass
+        for poll in self._polls.values():
+            poll.cancel()
+        await asyncio.gather(*self._polls.values(), return_exceptions=True)
         if self._purge_task:
             await self._purge_task
         self._database_up = True  # one last try for samples that are still waiting

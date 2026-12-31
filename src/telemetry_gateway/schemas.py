@@ -5,8 +5,11 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, FiniteFloat, field_validator, model_validator
 
+from telemetry_gateway.config import get_settings
+
 DataType = Literal["uint16", "int16", "uint32", "int32", "float32"]
 CLOCK_TOLERANCE = timedelta(minutes=5)
+ONLINE_LIMIT_S = 300.0
 
 
 class DeviceCreate(BaseModel):
@@ -41,6 +44,17 @@ class DeviceOut(BaseModel):
     enabled: bool
     online: bool
     last_seen: datetime | None
+
+    @model_validator(mode="after")
+    def offline_when_nobody_polls(self) -> "DeviceOut":
+        """The worker sets `online`. Without a running worker the last value would stay forever."""
+        if self.online:
+            limit = timedelta(seconds=ONLINE_LIMIT_S + 3 * get_settings().poll_interval_s)
+            seen = self.last_seen
+            if seen and not seen.tzinfo:
+                seen = seen.replace(tzinfo=UTC)  # SQLite
+            self.online = seen is not None and datetime.now(UTC) - seen < limit
+        return self
 
 
 class TagCreate(BaseModel):

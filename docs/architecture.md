@@ -91,8 +91,9 @@ sequenceDiagram
 - **Samples wait in memory while the database is down.** See [ADR-0004](adr/0004-buffer-samples-in-memory.md).
 - **Concurrent devices, one transaction each.** A slow device or a failed write stays with
   the device that caused it. Devices that share a host and port, such as units behind a serial
-  gateway, take turns, because the gateway handles one request at a time. A cycle still ends
-  only when its slowest device answers or times out; that device then enters backoff.
+  gateway, take turns, because the gateway handles one request at a time. A cycle waits for answers
+  until the next one is due. A poll that takes longer goes on, and its device joins again
+  when it ends. After five minutes it is given up and counts as a failed poll.
 - **Block reads.** Adjacent addresses are merged (gap ≤ 4, max 120 registers) so a device with
   20 tags is usually read with 1-3 requests instead of 20.
 
@@ -108,6 +109,8 @@ sequenceDiagram
 | Device address edited | A new client is used from the next cycle; the old backoff is dropped |
 | Database down | Cycle logs an error and retries next cycle; `/health/ready` returns 503 |
 | Worker crash | Container `restart: unless-stopped`; state is rebuilt from the database |
+| Worker stopped for longer | The API shows its devices as offline about five minutes after they were last seen |
+| Manual sample older than the newest value or alarm of its tag | It completes the history and leaves the alarms alone |
 
 ## Extensions
 

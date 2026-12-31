@@ -384,3 +384,85 @@ def test_device_switched_off_while_polled_stays_offline(db):
     asyncio.run(Worker(get_settings(), NullPublisher(), lambda d: reader).run_cycle())
     db.expire_all()
     assert db.scalar(select(Device.online)) is False
+
+
+class HangingReader(FakeReader):
+    async def read(self, *args):
+        await asyncio.sleep(60)
+        return await super().read(*args)
+
+
+def test_a_slow_device_does_not_slow_down_the_others(db, tmp_path):
+    seed_devices(db, 2)
+
+    def factory(device):
+        if device.name == "plc0":
+            return HangingReader({"holding": {0: 5}, "input": {}})
+        return CountingReader()
+
+    heartbeat = tmp_path / "heartbeat"
+    settings = {"poll_interval_s": 0.1, "worker_heartbeat_file": str(heartbeat)}
+    worker = Worker(
+        get_settings().model_copy(update=settings), NullPublisher(), reader_factory=factory
+    )
+
+    async def scenario():
+        task = asyncio.create_task(worker.run())
+        await asyncio.sleep(1)
+        worker.stop()
+        await asyncio.wait_for(task, 5)  # the hanging poll does not hold up the shutdown
+
+    asyncio.run(scenario())
+    assert len(stored_values(db)) >= 5
+    assert heartbeat_is_fresh(worker.settings)
+
+
+def test_a_poll_that_never_ends_counts_as_offline(db, monkeypatch):
+    seed_devices(db, 1)
+    db.execute(update(Device).values(online=True))
+    db.commit()
+    monkeypatch.setattr("telemetry_gateway.worker.POLL_LIMIT_S", 0.05)
+    worker = Worker(
+        get_settings(),
+        NullPublisher(),
+        reader_factory=lambda d: HangingReader({"holding": {0: 5}, "input": {}}),
+    )
+    assert run_cycles(worker, 1) == [0]
+    db.expire_all()
+    assert db.scalar(select(Device.online)) is False
+
+
+def test_a_running_poll_is_dropped_when_the_address_changes(db):
+    seed_devices(db, 1)
+
+    def factory(device):
+        kind = FakeReader if device.unit_id == 2 else HangingReader
+        return kind({"holding": {0: 5}, "input": {}})
+
+    worker = Worker(get_settings(), NullPublisher(), reader_factory=factory)
+
+    async def scenario():
+        first = await worker.run_cycle(0.05)
+        db.scalar(select(Device)).unit_id = 2
+        db.commit()
+        return first, await worker.run_cycle(5)
+
+    assert asyncio.run(scenario()) == (0, 1)
+
+
+def test_a_tag_deleted_during_a_long_poll_is_left_out(db):
+    seed_devices(db, 1, tags=2)
+    worker = Worker(
+        get_settings(),
+        NullPublisher(),
+        reader_factory=lambda d: SlowReader({"holding": {0: 5, 2: 6}, "input": {}}),
+    )
+
+    async def scenario():
+        await worker.run_cycle(0.01)
+        db.delete(db.scalar(select(Tag).where(Tag.name == "t1")))
+        db.commit()
+        return await worker.run_cycle(5)
+
+    assert asyncio.run(scenario()) == 1
+    assert stored_values(db) == [5]

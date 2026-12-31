@@ -53,6 +53,7 @@ The figures describe one API process and start at zero when it restarts.
 | Symptom | Likely cause | Action |
 |---|---|---|
 | Device stays `online: false` | Wrong IP/port, firewall, PLC connection limit reached | `nc -vz <host> 502` from the host; check PLC max connections; verify `unit_id` |
+| Every device is `online: false`, `last_seen` stands still | The worker does not run or cannot write | `docker compose ps worker`; `./entry.sh logs worker` |
 | Values look wrong by a factor of 10/100 | Scale mismatch | Compare with the vendor register map; update tag `scale` |
 | 32-bit values are huge or nonsense | Word order | Switch tag `word_order` between `big` and `little` |
 | Negative values show as 65 5xx | Signedness | Use `int16`/`int32` instead of unsigned |

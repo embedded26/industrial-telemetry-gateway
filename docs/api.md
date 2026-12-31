@@ -26,7 +26,7 @@ Health endpoints are public. A missing or wrong key returns `401`.
 | DELETE | `/api/v1/tags/{id}` | Delete tag |
 | GET | `/api/v1/tags/{id}/measurements?start&end&limit` | Raw history, newest first |
 | GET | `/api/v1/tags/{id}/aggregate?start&end` | count, min, max, avg, first/last timestamp |
-| POST | `/api/v1/tags/{id}/samples` | Inject a sample (goes through deadband and alarms). `ts` may be at most 5 minutes ahead |
+| POST | `/api/v1/tags/{id}/samples` | Inject a sample (goes through deadband and alarms). `ts` may be at most 5 minutes ahead. A sample older than the newest value or alarm of the tag is stored without touching the alarms |
 | GET | `/api/v1/alarms?active=true` | List alarms |
 | POST | `/api/v1/alarms/{id}/ack` | Acknowledge alarm |
 

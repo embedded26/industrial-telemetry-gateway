@@ -4,6 +4,17 @@ All notable changes are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/) and the project uses
 [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Fixed
+- Slow or dead devices no longer hold up the others. With eight dead units behind one address, a
+  healthy device that was due every 0.2 s got a value every 3 s.
+- `online` turns false about five minutes after a device was last seen. It stayed true after the
+  worker had stopped.
+- An old manual sample no longer raises or clears the alarms of today. It is stored in the history.
+- A poll that never ends is given up after five minutes.
+- A new `unit_id` takes effect at once, without the backoff of the old one.
+
 ## [3.0.0] - 2026-12-30
 
 ### Added
