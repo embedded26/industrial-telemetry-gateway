@@ -14,6 +14,7 @@ All notable changes are documented here. The format follows
 - An old manual sample no longer raises or clears the alarms of today. It is stored in the history.
 - A poll that never ends is given up after five minutes.
 - A new `unit_id` takes effect at once, without the backoff of the old one.
+- `entry.sh` and the container start in a clone on Windows. Git changed the line endings of the scripts.
 
 ## [3.0.0] - 2026-12-30
 
